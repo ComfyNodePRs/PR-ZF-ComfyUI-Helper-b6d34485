@@ -171,9 +171,88 @@
       }
     }
   },
+  "ZFSaveTextTimestamped": {
+    "display_name": "ZF 保存 TXT（自动时间）",
+    "description": "把输入原样保存为一个 UTF-8 TXT；文本列表也只生成一个文件。相对路径位于 ComfyUI 输出目录内，也可填写绝对本地路径；文件名自动在自定义前缀后追加本地时间。",
+    "inputs": {
+      "text": {
+        "name": "文本",
+        "tooltip": "单个文本会保留原有空行和换行；文本列表按原顺序合入同一个 TXT，不会逐项生成多个文件。"
+      },
+      "directory": {
+        "name": "保存目录",
+        "tooltip": "填写 TXT 等相对路径时保存到 ComfyUI/output 下；也可填写 E:\\文本存档 等绝对路径。文件夹不存在会自动创建。"
+      },
+      "filename_prefix": {
+        "name": "文件名前缀",
+        "tooltip": "文件名前半部分；节点会自动追加本地日期、时间和 .txt 后缀。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "文本"
+      },
+      "1": {
+        "name": "保存路径"
+      }
+    }
+  },
+  "ZFLoadTextFile": {
+    "display_name": "ZF 加载 TXT",
+    "description": "通过文件夹地址和不含 .txt 后缀的文件名称读取一个 TXT，完整保留文本中的空行和换行；节点界面可扫描并刷新目标文件夹中的 TXT 列表。",
+    "inputs": {
+      "directory": {
+        "name": "文件夹地址",
+        "tooltip": "填写 TXT 等相对路径时从 ComfyUI/output 下读取；也可填写完整的绝对路径。"
+      },
+      "file_name": {
+        "name": "文件名称（不含 .txt）",
+        "tooltip": "只选择或填写文件名称，不包含文件夹路径和 .txt 后缀；节点会自动补齐后缀。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "文本"
+      },
+      "1": {
+        "name": "文件路径"
+      }
+    }
+  },
+  "ZFAnyFilter": {
+    "display_name": "ZF 任意过滤嘴",
+    "description": "根据一个判断逻辑处理任意输入。真正的 None 会让任意切换跳过该路，空文本会让任意切换在该路停止；文字匹配与删除只处理文本。",
+    "inputs": {
+      "value": {
+        "name": "任意输入",
+        "tooltip": "可接任意类型；空列表不会报错，0 和 False 等有效值不会被误判为空。"
+      },
+      "condition": {
+        "name": "判断逻辑",
+        "tooltip": "选择在什么情况下执行下面的输出内容。未命中时，输入原样通过。"
+      },
+      "output_action": {
+        "name": "输出内容",
+        "tooltip": "选择判断命中后的结果：真正无输出、空文本、原样输出或删除指定内容。"
+      },
+      "filter_content": {
+        "name": "过滤内容（每行一项）",
+        "tooltip": "每行填写一个普通文字、触发词、短语或符号；按原样匹配，不使用正则表达式。"
+      },
+      "case_sensitive": {
+        "name": "区分英文大小写",
+        "tooltip": "关闭后，英文匹配不区分大小写。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "过滤后输出"
+      }
+    }
+  },
   "ZFMultiTextSwitch": {
     "display_name": "ZF 动态多路文本切换",
-    "description": "输入数字决定显示的文本路线数量，按钮始终只选择一路。当前路线为空或失效时，按从上到下返回第一条有效文本。",
+    "description": "输入数字决定显示的文本路线数量，按钮明确选择一路；执行时只请求所选路线，不自动回退，也不判断其他路线的内容。",
     "inputs": {
       "input_count": {
         "name": "路线数量",
@@ -181,7 +260,7 @@
       },
       "selected": {
         "name": "当前路线",
-        "tooltip": "由节点内的单选按钮自动保存。"
+        "tooltip": "由节点内的单选按钮自动保存；0 明确输出空文本。"
       }
     },
     "outputs": {

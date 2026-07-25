@@ -8,9 +8,22 @@ This plugin is intended to be a lightweight toolbox for practical workflow setup
 
 ## Nodes
 
+### ZF Any Filter
+
+Places an explicit filter between any data source and a node such as rgthree Any Switch. It accepts text, lists, images, tensors, pose data, numbers, booleans, dictionaries, and other ComfyUI values. Empty lists are normalized safely, while valid values such as `0` and `False` are preserved.
+
+`Condition` and `Output` are independent selectors. A matching condition can emit `None` so Any Switch skips that route, emit `""` so it intentionally stops on that route, preserve the input, or remove literal text. Unmatched values always pass through unchanged. Text rules are entered one per line and do not use regular expressions.
+
+Common combinations:
+
+- `Input is empty` + `No output`: safely skip empty routes.
+- `Always` + `Empty text`: intentionally block every text value on this route.
+- `Text contains any item` + `No output`: skip text containing an unwanted marker.
+- `Text contains any item` + `Remove specified content`: remove selected words or symbols while preserving the rest.
+
 ### ZF Multi Text Switch
 
-Displays 1-32 text inputs according to `input_count` and provides an exclusive route button for each visible input. Reducing the route count moves an invalid selection to the first connected route. At execution time, an empty numbered route falls back deterministically to the first non-empty route from top to bottom. The dedicated **Empty Text** button outputs `""` with route index `0` and never triggers fallback. The second output reports the route actually used.
+Displays 1-32 text inputs according to `input_count` and provides an exclusive route button for each visible input. Execution requests only the selected route; other routes are not evaluated, and there is no content-based fallback. Selecting an unconnected or empty route outputs an empty string. The dedicated **Empty Text** button outputs `""` with route index `0`, and the second output reports the explicit selection.
 
 ### ZF EasySize Image
 
@@ -176,6 +189,28 @@ Safety note: `.pt` and `.pth` files use PyTorch pickle loading. Only load tensor
 Saves PNG images to the normal ComfyUI output directory without writing prompt, workflow, or extra PNG metadata.
 
 It is intentionally named with `ZH` at the front so it is easy to distinguish from ComfyUI's built-in `Save Image` node while keeping similar behavior and output preview.
+
+### ZF Save TXT (Timestamp)
+
+Saves input text as a UTF-8 `.txt` file. A relative directory such as `TXT` is created below ComfyUI's normal `output` folder; an absolute local path can also be used. Missing folders are created automatically.
+
+Blank lines and line endings in a single string are preserved. When the upstream node provides a ComfyUI string list, the complete list is written to one TXT in order instead of creating one file per item.
+
+The filename combines the custom prefix with local date and time, for example:
+
+```text
+reverse_prompt_2026-07-23_23-45-12.txt
+```
+
+The node outputs both the original text and the actual saved file path for downstream reuse.
+
+### ZF Load TXT
+
+Loads one TXT from a folder and returns its complete text without removing blank lines. Relative folders start below ComfyUI's `output` directory; absolute local paths are also supported.
+
+The file-name value excludes the `.txt` extension. For example, to load `E:\Text Archive\result.txt`, use `E:\Text Archive` as the directory and `result` as the file name.
+
+The node scans the selected folder, lists TXT names by most recently modified, and refreshes automatically after the directory changes. A manual refresh button is also available. The output can be connected directly to any downstream text-cleaning node.
 
 ## Installation
 

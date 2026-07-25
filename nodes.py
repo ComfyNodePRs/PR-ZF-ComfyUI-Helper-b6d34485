@@ -1,6 +1,8 @@
 import hashlib
 import math
 import os
+import re
+from datetime import datetime
 
 import numpy as np
 import safetensors.torch
@@ -8,6 +10,16 @@ import torch
 from PIL import Image, ImageOps
 
 import folder_paths
+
+
+class _ZFAnyType(str):
+    """ComfyUI wildcard type without depending on another custom-node package."""
+
+    def __ne__(self, other):
+        return False
+
+
+ZF_ANY_TYPE = _ZFAnyType("*")
 
 
 ASPECT_RATIOS = [
@@ -979,6 +991,474 @@ class ZHSaveImageNoMetadata:
         return {"ui": {"images": results}, "result": (images,)}
 
 
+class ZFSaveTextTimestamped:
+    """Save text to a user-selected folder with a collision-safe timestamped name."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "text": (
+                    "STRING",
+                    {
+                        "forceInput": True,
+                        "multiline": True,
+                        "tooltip": "Text to save as a UTF-8 .txt file.",
+                    },
+                ),
+                "directory": (
+                    "STRING",
+                    {
+                        "default": "TXT",
+                        "multiline": False,
+                        "tooltip": (
+                            "Relative paths are created under the ComfyUI output folder. "
+                            "Absolute local paths are also supported."
+                        ),
+                    },
+                ),
+                "filename_prefix": (
+                    "STRING",
+                    {
+                        "default": "reverse_prompt",
+                        "multiline": False,
+                        "tooltip": "Filename prefix. A local timestamp and .txt extension are added automatically.",
+                    },
+                ),
+            },
+        }
+
+    RETURN_TYPES = ("STRING", "STRING")
+    RETURN_NAMES = ("text", "file_path")
+    INPUT_IS_LIST = True
+    OUTPUT_IS_LIST = (False, False)
+    FUNCTION = "save_text"
+    OUTPUT_NODE = True
+    CATEGORY = "ZF Helper/Text"
+    DESCRIPTION = (
+        "Saves UTF-8 text to a relative ComfyUI output subfolder or an absolute local folder. "
+        "The filename is built from a custom prefix followed by the local timestamp."
+    )
+    SEARCH_ALIASES = [
+        "ZF save text",
+        "timestamp text file",
+        "save txt",
+        "保存TXT",
+        "自动时间文本保存",
+    ]
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float("NaN")
+
+    @staticmethod
+    def _resolve_directory(directory):
+        raw_directory = os.path.expandvars(os.path.expanduser(str(directory or "").strip()))
+        if not raw_directory:
+            raw_directory = "TXT"
+
+        if os.path.isabs(raw_directory):
+            return os.path.abspath(os.path.normpath(raw_directory))
+
+        output_root = os.path.abspath(folder_paths.get_output_directory())
+        target_directory = os.path.abspath(os.path.join(output_root, raw_directory))
+        try:
+            inside_output = os.path.commonpath([output_root, target_directory]) == output_root
+        except ValueError:
+            inside_output = False
+        if not inside_output:
+            raise ValueError(
+                "Relative save paths must stay inside the ComfyUI output directory. "
+                "Use an absolute path to save elsewhere."
+            )
+        return target_directory
+
+    @staticmethod
+    def _clean_prefix(filename_prefix):
+        prefix = str(filename_prefix or "").strip()
+        if prefix.lower().endswith(".txt"):
+            prefix = prefix[:-4]
+        prefix = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", prefix).rstrip(" .")
+        return prefix or "text"
+
+    @staticmethod
+    def _first_value(value, default=""):
+        if isinstance(value, (list, tuple)):
+            return value[0] if value else default
+        return value if value is not None else default
+
+    @classmethod
+    def _text_value(cls, value):
+        if not isinstance(value, (list, tuple)):
+            return "" if value is None else str(value)
+        if not value:
+            return ""
+        if len(value) == 1:
+            return cls._text_value(value[0])
+        return "\n".join(cls._text_value(item) for item in value)
+
+    def save_text(self, text, directory="TXT", filename_prefix="reverse_prompt"):
+        directory = self._first_value(directory, "TXT")
+        filename_prefix = self._first_value(filename_prefix, "reverse_prompt")
+        target_directory = self._resolve_directory(directory)
+        prefix = self._clean_prefix(filename_prefix)
+        os.makedirs(target_directory, exist_ok=True)
+        if not os.path.isdir(target_directory):
+            raise NotADirectoryError("TXT save target is not a directory: {}".format(target_directory))
+
+        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        base_name = "{}_{}".format(prefix, timestamp)
+        file_path = os.path.join(target_directory, base_name + ".txt")
+        collision_index = 1
+        while os.path.exists(file_path):
+            file_path = os.path.join(target_directory, "{}_{}.txt".format(base_name, collision_index))
+            collision_index += 1
+
+        saved_text = self._text_value(text)
+        with open(file_path, "x", encoding="utf-8", newline="\n") as handle:
+            handle.write(saved_text)
+
+        normalized_file_path = os.path.abspath(file_path)
+        return {
+            "ui": {"text": ["Saved TXT: {}".format(normalized_file_path)]},
+            "result": (saved_text, normalized_file_path),
+        }
+
+
+def _txt_file_path(directory, file_name):
+    target_directory = ZFSaveTextTimestamped._resolve_directory(directory)
+    stem = str(file_name or "").strip()
+    if not stem:
+        raise ValueError("TXT file name is required.")
+    if stem.lower().endswith(".txt"):
+        raise ValueError("Enter the TXT file name without the .txt extension: {}".format(stem))
+    if stem in (".", "..") or "/" in stem or "\\" in stem:
+        raise ValueError("TXT file name must not contain a folder path: {}".format(stem))
+    return os.path.abspath(os.path.join(target_directory, stem + ".txt"))
+
+
+def _scan_txt_file_names(directory):
+    target_directory = ZFSaveTextTimestamped._resolve_directory(directory)
+    if not os.path.isdir(target_directory):
+        return target_directory, []
+
+    files = []
+    with os.scandir(target_directory) as entries:
+        for entry in entries:
+            if not entry.is_file() or not entry.name.lower().endswith(".txt"):
+                continue
+            try:
+                modified_ns = entry.stat().st_mtime_ns
+            except OSError:
+                modified_ns = 0
+            files.append((entry.name[:-4], modified_ns))
+    files.sort(key=lambda item: (-item[1], item[0].casefold()))
+    return target_directory, [name for name, _ in files]
+
+
+def _decode_txt_bytes(data, file_path):
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            return data.decode("gb18030")
+        except UnicodeDecodeError as error:
+            raise ValueError(
+                "Unable to decode TXT as UTF-8, UTF-16, or GB18030: {}".format(file_path)
+            ) from error
+
+
+class ZFLoadTextFile:
+    """Load one TXT by folder and extension-free file name."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "directory": (
+                    "STRING",
+                    {
+                        "default": "TXT",
+                        "multiline": False,
+                        "tooltip": (
+                            "Relative paths are resolved below the ComfyUI output folder. "
+                            "Absolute local paths are also supported."
+                        ),
+                    },
+                ),
+                "file_name": (
+                    [""],
+                    {
+                        "tooltip": "TXT file name without its .txt extension or folder path.",
+                    },
+                ),
+            },
+        }
+
+    RETURN_TYPES = ("STRING", "STRING")
+    RETURN_NAMES = ("text", "file_path")
+    FUNCTION = "load_text"
+    CATEGORY = "ZF Helper/Text"
+    DESCRIPTION = (
+        "Loads one TXT from a relative ComfyUI output subfolder or an absolute local folder. "
+        "The file-name field does not include the .txt extension."
+    )
+    SEARCH_ALIASES = [
+        "ZF load text",
+        "load txt",
+        "读取TXT",
+        "加载TXT",
+        "扫描TXT文件夹",
+    ]
+
+    @classmethod
+    def IS_CHANGED(cls, directory="TXT", file_name=""):
+        try:
+            file_path = _txt_file_path(directory, file_name)
+            stat = os.stat(file_path)
+            return "{}:{}".format(stat.st_mtime_ns, stat.st_size)
+        except (OSError, ValueError):
+            return float("NaN")
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, directory="TXT", file_name=""):
+        try:
+            _txt_file_path(directory, file_name)
+        except ValueError as error:
+            return str(error)
+        # Do not require the file to exist during prompt validation.  This node
+        # can be connected to a lazy fallback branch which is intentionally not
+        # executed.  Existence is checked in load_text() only when ComfyUI
+        # actually requests this branch.
+        return True
+
+    def load_text(self, directory="TXT", file_name=""):
+        file_path = _txt_file_path(directory, file_name)
+        if not os.path.isfile(file_path):
+            raise FileNotFoundError("TXT file not found: {}".format(file_path))
+        with open(file_path, "rb") as handle:
+            text = _decode_txt_bytes(handle.read(), file_path)
+        return (text, file_path)
+
+
+class ZFAnyFilter:
+    """Apply one explicit condition and output action to arbitrary values."""
+
+    CONDITION_EMPTY = "输入为空"
+    CONDITION_NOT_EMPTY = "输入不为空"
+    CONDITION_ALWAYS = "始终"
+    CONDITION_CONTAINS = "文本包含任一项"
+    CONDITION_NOT_CONTAINS = "文本不包含任一项"
+    CONDITION_EQUALS = "文本完全等于任一项"
+    CONDITION_NOT_EQUALS = "文本不等于任一项"
+    CONDITION_STARTS_WITH = "文本以任一项开头"
+    CONDITION_ENDS_WITH = "文本以任一项结尾"
+    CONDITIONS = (
+        CONDITION_EMPTY,
+        CONDITION_NOT_EMPTY,
+        CONDITION_ALWAYS,
+        CONDITION_CONTAINS,
+        CONDITION_NOT_CONTAINS,
+        CONDITION_EQUALS,
+        CONDITION_NOT_EQUALS,
+        CONDITION_STARTS_WITH,
+        CONDITION_ENDS_WITH,
+    )
+
+    OUTPUT_NONE = "无输出（None，跳过此路）"
+    OUTPUT_EMPTY_TEXT = "空文本（截断后路）"
+    OUTPUT_ORIGINAL = "原样输出"
+    OUTPUT_REMOVE = "删除指定内容后输出"
+    OUTPUT_ACTIONS = (
+        OUTPUT_NONE,
+        OUTPUT_EMPTY_TEXT,
+        OUTPUT_ORIGINAL,
+        OUTPUT_REMOVE,
+    )
+
+    TEXT_CONDITIONS = frozenset(
+        (
+            CONDITION_CONTAINS,
+            CONDITION_NOT_CONTAINS,
+            CONDITION_EQUALS,
+            CONDITION_NOT_EQUALS,
+            CONDITION_STARTS_WITH,
+            CONDITION_ENDS_WITH,
+        )
+    )
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "condition": (
+                    list(cls.CONDITIONS),
+                    {
+                        "default": cls.CONDITION_EMPTY,
+                        "tooltip": "Choose when the output action is applied.",
+                    },
+                ),
+                "output_action": (
+                    list(cls.OUTPUT_ACTIONS),
+                    {
+                        "default": cls.OUTPUT_NONE,
+                        "tooltip": "Choose the result produced when the condition matches.",
+                    },
+                ),
+                "filter_content": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "multiline": True,
+                        "tooltip": "One literal word, phrase, or symbol per line. Regular expressions are not used.",
+                    },
+                ),
+                "case_sensitive": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "tooltip": "Whether text matching distinguishes uppercase and lowercase letters.",
+                    },
+                ),
+            },
+            "optional": {
+                "value": (
+                    ZF_ANY_TYPE,
+                    {
+                        "forceInput": True,
+                        "tooltip": "Accepts any ComfyUI value, including an empty list.",
+                    },
+                ),
+            },
+        }
+
+    RETURN_TYPES = (ZF_ANY_TYPE,)
+    RETURN_NAMES = ("value",)
+    INPUT_IS_LIST = True
+    OUTPUT_IS_LIST = (True,)
+    FUNCTION = "filter_value"
+    CATEGORY = "ZF Helper/Flow"
+    DESCRIPTION = (
+        "Applies one condition and output action to arbitrary ComfyUI values. None lets an Any Switch "
+        "skip the route, while an empty string intentionally stops it on that route."
+    )
+    SEARCH_ALIASES = [
+        "ZF any filter",
+        "safe any switch input",
+        "empty list guard",
+        "任意过滤",
+        "文本过滤",
+        "过滤嘴",
+        "空列表保护",
+    ]
+
+    @staticmethod
+    def _first(value, default):
+        if isinstance(value, (list, tuple)):
+            return value[0] if value else default
+        return default if value is None else value
+
+    @staticmethod
+    def _is_empty(value):
+        if value is None:
+            return True
+        if isinstance(value, str):
+            return not value.strip()
+        if isinstance(value, (bytes, bytearray, list, tuple, dict, set, frozenset)):
+            return len(value) == 0
+        if isinstance(value, torch.Tensor):
+            return value.numel() == 0
+        if isinstance(value, np.ndarray):
+            return value.size == 0
+        return False
+
+    @staticmethod
+    def _rules(text, case_sensitive):
+        rules = tuple(dict.fromkeys(line.strip() for line in text.splitlines() if line.strip()))
+        if case_sensitive:
+            return rules, rules
+        return rules, tuple(rule.casefold() for rule in rules)
+
+    @classmethod
+    def _matches(cls, value, condition, normalized_rules, case_sensitive):
+        if condition == cls.CONDITION_ALWAYS:
+            return True
+        if condition == cls.CONDITION_EMPTY:
+            return cls._is_empty(value)
+        if condition == cls.CONDITION_NOT_EMPTY:
+            return not cls._is_empty(value)
+        if condition not in cls.TEXT_CONDITIONS or not isinstance(value, str) or not normalized_rules:
+            return False
+
+        text = value.strip()
+        if not case_sensitive:
+            text = text.casefold()
+        if condition == cls.CONDITION_CONTAINS:
+            return any(rule in text for rule in normalized_rules)
+        if condition == cls.CONDITION_NOT_CONTAINS:
+            return all(rule not in text for rule in normalized_rules)
+        if condition == cls.CONDITION_EQUALS:
+            return text in normalized_rules
+        if condition == cls.CONDITION_NOT_EQUALS:
+            return text not in normalized_rules
+        if condition == cls.CONDITION_STARTS_WITH:
+            return text.startswith(normalized_rules)
+        if condition == cls.CONDITION_ENDS_WITH:
+            return text.endswith(normalized_rules)
+        return False
+
+    @staticmethod
+    def _removal_pattern(rules, case_sensitive):
+        if not rules:
+            return None
+        flags = 0 if case_sensitive else re.IGNORECASE
+        alternatives = "|".join(re.escape(rule) for rule in sorted(rules, key=len, reverse=True))
+        return re.compile(alternatives, flags)
+
+    @classmethod
+    def _apply_action(cls, value, output_action, removal_pattern):
+        if output_action == cls.OUTPUT_NONE:
+            return None
+        if output_action == cls.OUTPUT_EMPTY_TEXT:
+            return ""
+        if output_action == cls.OUTPUT_REMOVE and isinstance(value, str) and removal_pattern is not None:
+            return removal_pattern.sub("", value)
+        return value
+
+    def filter_value(
+        self,
+        condition=CONDITION_EMPTY,
+        output_action=OUTPUT_NONE,
+        filter_content="",
+        case_sensitive=True,
+        value=None,
+    ):
+        condition = str(self._first(condition, self.CONDITION_EMPTY))
+        output_action = str(self._first(output_action, self.OUTPUT_NONE))
+        filter_content = str(self._first(filter_content, "") or "")
+        case_sensitive = bool(self._first(case_sensitive, True))
+
+        rules, normalized_rules = self._rules(filter_content, case_sensitive)
+        removal_pattern = (
+            self._removal_pattern(rules, case_sensitive)
+            if output_action == self.OUTPUT_REMOVE
+            else None
+        )
+        values = list(value) if isinstance(value, (list, tuple)) else [value]
+        if not values:
+            values = [None]
+
+        result = [
+            self._apply_action(item, output_action, removal_pattern)
+            if self._matches(item, condition, normalized_rules, case_sensitive)
+            else item
+            for item in values
+        ]
+        return (result or [None],)
+
+
 class ZFMultiTextSwitch:
     """A front-end driven single-choice text router with deterministic fallback."""
 
@@ -989,7 +1469,8 @@ class ZFMultiTextSwitch:
                 "STRING",
                 {
                     "forceInput": True,
-                    "tooltip": "Text route {}. Only the selected effective route is returned.".format(index),
+                    "lazy": True,
+                    "tooltip": "Text route {}. Only this route executes when selected.".format(index),
                 },
             )
             for index in range(1, MAX_TEXT_SWITCH_INPUTS + 1)
@@ -1025,27 +1506,31 @@ class ZFMultiTextSwitch:
     FUNCTION = "select"
     CATEGORY = "ZF Helper/Text"
     DESCRIPTION = (
-        "Shows a configurable number of text inputs and routes exactly one of them. "
-        "If the selected route is missing or empty, the first non-empty route from top to bottom is used."
+        "Shows a configurable number of text inputs and executes exactly the selected route. "
+        "No automatic fallback or content guessing is performed."
     )
     SEARCH_ALIASES = ["ZF multi text switch", "text router", "multi route text", "多路文本切换"]
 
-    def select(self, input_count, selected, **kwargs):
+    @staticmethod
+    def _requested_route(input_count, selected):
         count = max(1, min(MAX_TEXT_SWITCH_INPUTS, int(input_count)))
         requested = int(selected)
         if requested == 0:
+            return 0
+        return max(1, min(count, requested))
+
+    def check_lazy_status(self, input_count, selected, **kwargs):
+        requested = self._requested_route(input_count, selected)
+        if requested == 0:
+            return []
+        key = "text_{}".format(requested)
+        return [key] if key in kwargs and kwargs[key] is None else []
+
+    def select(self, input_count, selected, **kwargs):
+        requested = self._requested_route(input_count, selected)
+        if requested == 0:
             return ("", 0)
-        requested = max(1, min(count, requested))
-
         requested_value = str(kwargs.get("text_{}".format(requested), "") or "")
-        if requested_value.strip():
-            return (requested_value, requested)
-
-        for index in range(1, count + 1):
-            value = str(kwargs.get("text_{}".format(index), "") or "")
-            if value.strip():
-                return (value, index)
-
         return (requested_value, requested)
 
 
@@ -1059,6 +1544,9 @@ NODE_CLASS_MAPPINGS = {
     "LoadTensorLatentFromPath": LoadTensorLatentFromPath,
     "LoadTensorLatentsFromFolderPath": LoadTensorLatentsFromFolderPath,
     "ZHSaveImageNoMetadata": ZHSaveImageNoMetadata,
+    "ZFSaveTextTimestamped": ZFSaveTextTimestamped,
+    "ZFLoadTextFile": ZFLoadTextFile,
+    "ZFAnyFilter": ZFAnyFilter,
     "ZFMultiTextSwitch": ZFMultiTextSwitch,
 }
 
@@ -1072,5 +1560,8 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LoadTensorLatentFromPath": "ZF Load Single Tensor Latent",
     "LoadTensorLatentsFromFolderPath": "ZF Load Tensor Latent Folders",
     "ZHSaveImageNoMetadata": "ZH Save Image",
+    "ZFSaveTextTimestamped": "ZF Save TXT (Timestamp)",
+    "ZFLoadTextFile": "ZF Load TXT",
+    "ZFAnyFilter": "ZF Any Filter",
     "ZFMultiTextSwitch": "ZF Multi Text Switch",
 }

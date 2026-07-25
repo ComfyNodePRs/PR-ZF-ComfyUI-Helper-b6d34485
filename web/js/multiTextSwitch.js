@@ -128,7 +128,7 @@ function attachMultiTextSwitch(node) {
 		const emptyButton = document.createElement("button");
 		emptyButton.type = "button";
 		emptyButton.textContent = "空文本";
-		emptyButton.title = "显式输出空文本，不回退到其它路线";
+		emptyButton.title = "显式输出空文本";
 		emptyButton.classList.toggle("active", selected === 0);
 		emptyButton.addEventListener("click", (event) => {
 			event.preventDefault();
@@ -137,8 +137,8 @@ function attachMultiTextSwitch(node) {
 		});
 		buttons.appendChild(emptyButton);
 		status.textContent = selected === 0
-			? "当前路线：空文本；不会回退到其它路线"
-			: `当前路线 ${selected}；空路线在执行时按从上到下自动回退`;
+			? "当前路线：空文本"
+			: `当前路线 ${selected}；只执行这一条路线`;
 	};
 
 	const syncInputs = () => {
