@@ -58,7 +58,7 @@ EASYSIZE_MODES = ["preset", "custom", "longest_side", "shortest_side"]
 EASYSIZE_SIMPLE_MODES = ["preset", "custom"]
 EASYSIZE_CROP_METHODS = ["center_crop", "stretch"]
 EASYSIZE_RESIZE_ALGOS = ["lanczos", "bilinear", "nearest"]
-EASYSIZE_PRESETS = [
+EASYSIZE_LEGACY_PRESETS = [
     ("SD1.5 512x512 (1:1)", 512, 512),
     ("SD1.5 768x512 (3:2)", 768, 512),
     ("SD1.5 512x768 (2:3)", 512, 768),
@@ -112,8 +112,42 @@ EASYSIZE_PRESETS = [
     ("QWEN 1056x1584 (2:3)", 1056, 1584),
     ("QWEN 1584x1056 (3:2)", 1584, 1056),
 ]
+
+
+def _build_easysize_presets():
+    unique_sizes = {}
+    for legacy_name, width, height in EASYSIZE_LEGACY_PRESETS:
+        ratio = legacy_name.rsplit("(", 1)[-1].rstrip(")")
+        if width % 8 == 0 and height % 8 == 0:
+            unique_sizes.setdefault((width, height), ratio)
+
+    def sort_key(item):
+        (width, height), _ = item
+        orientation = 0 if width > height else 1 if height > width else 2
+        return orientation, width * height, max(width, height), min(width, height)
+
+    presets = []
+    names_by_size = {}
+    for (width, height), ratio in sorted(unique_sizes.items(), key=sort_key):
+        orientation = "横图" if width > height else "竖图" if height > width else "方图"
+        name = "{}/{}x{} ({})".format(orientation, width, height, ratio)
+        presets.append((name, width, height))
+        names_by_size[(width, height)] = name
+
+    aliases = {
+        legacy_name: names_by_size.get((width, height), legacy_name)
+        for legacy_name, width, height in EASYSIZE_LEGACY_PRESETS
+    }
+    return presets, aliases
+
+
+EASYSIZE_PRESETS, EASYSIZE_PRESET_ALIASES = _build_easysize_presets()
 EASYSIZE_PRESET_NAMES = [item[0] for item in EASYSIZE_PRESETS]
-EASYSIZE_PRESET_LOOKUP = {name: (width, height) for name, width, height in EASYSIZE_PRESETS}
+EASYSIZE_PRESET_LOOKUP = {
+    **{name: (width, height) for name, width, height in EASYSIZE_PRESETS},
+    **{name: (width, height) for name, width, height in EASYSIZE_LEGACY_PRESETS},
+}
+EASYSIZE_DEFAULT_PRESET = EASYSIZE_PRESET_ALIASES["SDXL 1024x1024 (1:1)"]
 
 LATENT_EXTENSIONS = (".latent", ".safetensors", ".sft")
 TENSOR_LATENT_EXTENSIONS = (".pt", ".pth")
@@ -237,6 +271,7 @@ def _easy_base_size(size_mode, preset, width, height, target_length, image=None,
 
 
 def _easy_summary(width, height, mode, preset):
+    preset = EASYSIZE_PRESET_ALIASES.get(preset, preset)
     return "{}x{} | {} | mode={} | preset={}".format(
         width,
         height,
@@ -473,13 +508,21 @@ def _tensor_folder_slot_inputs():
     return inputs
 
 
-class ZFEasySizeImage:
+class _ZFEasySizePresetNode:
+    @classmethod
+    def VALIDATE_INPUTS(cls, preset):
+        if preset in EASYSIZE_PRESET_LOOKUP:
+            return True
+        return "Unknown EasySize preset: {}".format(preset)
+
+
+class ZFEasySizeImage(_ZFEasySizePresetNode):
     @classmethod
     def INPUT_TYPES(cls):
         return {
             "required": {
                 "size_mode": (EASYSIZE_MODES, {"default": "preset"}),
-                "preset": (EASYSIZE_PRESET_NAMES, {"default": "SDXL 1024x1024 (1:1)"}),
+                "preset": (EASYSIZE_PRESET_NAMES, {"default": EASYSIZE_DEFAULT_PRESET}),
                 "width": ("INT", {"default": 1024, "min": 64, "max": 8192, "step": 8}),
                 "height": ("INT", {"default": 1024, "min": 64, "max": 8192, "step": 8}),
                 "target_length": ("INT", {
@@ -502,7 +545,7 @@ class ZFEasySizeImage:
     RETURN_NAMES = ("image", "mask", "width", "height", "summary")
     FUNCTION = "resize"
     CATEGORY = "ZF Helper/Size"
-    DESCRIPTION = "Resize an image and mask with common model presets, custom size, or target side length."
+    DESCRIPTION = "Resize an image and mask with generic landscape, portrait, or square dimensions."
     SEARCH_ALIASES = ["ZF EasySize image", "preset image size", "resize image mask"]
 
     def resize(
@@ -523,38 +566,13 @@ class ZFEasySizeImage:
         return (out_image, out_mask, out_width, out_height, _easy_summary(out_width, out_height, size_mode, preset))
 
 
-class ZFEasySizeLatent:
+class ZFEasySizeSettings(_ZFEasySizePresetNode):
     @classmethod
     def INPUT_TYPES(cls):
         return {
             "required": {
                 "size_mode": (EASYSIZE_SIMPLE_MODES, {"default": "preset"}),
-                "preset": (EASYSIZE_PRESET_NAMES, {"default": "SDXL 1024x1024 (1:1)"}),
-                "width": ("INT", {"default": 1024, "min": 64, "max": 8192, "step": 8}),
-                "height": ("INT", {"default": 1024, "min": 64, "max": 8192, "step": 8}),
-            }
-        }
-
-    RETURN_TYPES = ("LATENT", "INT", "INT", "STRING")
-    RETURN_NAMES = ("latent", "width", "height", "summary")
-    FUNCTION = "make_latent"
-    CATEGORY = "ZF Helper/Size"
-    DESCRIPTION = "Create an empty latent from a common model preset or custom width and height."
-    SEARCH_ALIASES = ["ZF EasySize latent", "preset latent size", "empty latent preset"]
-
-    def make_latent(self, size_mode, preset, width, height):
-        out_width, out_height = _easy_base_size(size_mode, preset, width, height, 1024)
-        latent = torch.zeros([1, 4, out_height // 8, out_width // 8])
-        return ({"samples": latent}, out_width, out_height, _easy_summary(out_width, out_height, size_mode, preset))
-
-
-class ZFEasySizeSettings:
-    @classmethod
-    def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "size_mode": (EASYSIZE_SIMPLE_MODES, {"default": "preset"}),
-                "preset": (EASYSIZE_PRESET_NAMES, {"default": "SDXL 1024x1024 (1:1)"}),
+                "preset": (EASYSIZE_PRESET_NAMES, {"default": EASYSIZE_DEFAULT_PRESET}),
                 "width": ("INT", {"default": 1024, "min": 64, "max": 8192, "step": 8}),
                 "height": ("INT", {"default": 1024, "min": 64, "max": 8192, "step": 8}),
             }
@@ -564,7 +582,7 @@ class ZFEasySizeSettings:
     RETURN_NAMES = ("width", "height", "summary")
     FUNCTION = "select_size"
     CATEGORY = "ZF Helper/Size"
-    DESCRIPTION = "Output width and height from a common model preset or custom size."
+    DESCRIPTION = "Output width and height from generic landscape, portrait, or square dimensions."
     SEARCH_ALIASES = ["ZF EasySize settings", "preset size settings", "width height preset"]
 
     def select_size(self, size_mode, preset, width, height):
@@ -1536,7 +1554,6 @@ class ZFMultiTextSwitch:
 
 NODE_CLASS_MAPPINGS = {
     "ZFEasySizeImage": ZFEasySizeImage,
-    "ZFEasySizeLatent": ZFEasySizeLatent,
     "ZFEasySizeSettings": ZFEasySizeSettings,
     "ZFResolutionSelector": ZFResolutionSelector,
     "LoadLatentFromPath": LoadLatentFromPath,
@@ -1551,9 +1568,8 @@ NODE_CLASS_MAPPINGS = {
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "ZFEasySizeImage": "ZF EasySize Image",
-    "ZFEasySizeLatent": "ZF EasySize Latent",
-    "ZFEasySizeSettings": "ZF EasySize Settings",
+    "ZFEasySizeImage": "ZF 简易尺寸（图像）",
+    "ZFEasySizeSettings": "ZF 简易尺寸",
     "ZFResolutionSelector": "ZF Resolution Selector",
     "LoadLatentFromPath": "ZF Load Single Latent",
     "LoadLatentsFromFolderPath": "ZF Load Latent Folders",

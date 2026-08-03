@@ -27,19 +27,15 @@ Displays 1-32 text inputs according to `input_count` and provides an exclusive r
 
 ### ZF EasySize Image
 
-Resizes an optional image and mask using common model size presets, a custom size, or target longest/shortest side length.
+Resizes an optional image and mask using generic dimensions, a custom size, or target longest/shortest side length.
 
-Included preset groups:
+The preset list is model-neutral. Duplicate dimensions are removed and the remaining AI-friendly multiples of 8 are grouped into landscape, portrait, and square submenus. Each group is ordered by pixel area from smallest to largest. If grouped combo menus are disabled, the same group and size order is retained in one flat list.
 
-- SD1.5
-- SDXL
-- FLUX
-- WAN
-- QWEN
+The dimensions themselves are reusable, but the downstream model still decides which pixel range and latent format it supports.
 
 Resize modes:
 
-- `preset`: use one of the built-in model size presets.
+- `preset`: use one of the built-in generic dimensions.
 - `custom`: use custom width and height.
 - `longest_side`: preserve the input image or mask ratio and set the longest side.
 - `shortest_side`: preserve the input image or mask ratio and set the shortest side.
@@ -57,20 +53,9 @@ Outputs:
 - `height`
 - `summary`
 
-### ZF EasySize Latent
+### ZF 简易尺寸
 
-Creates an empty latent from the same EasySize presets or a custom width and height.
-
-Outputs:
-
-- `latent`
-- `width`
-- `height`
-- `summary`
-
-### ZF EasySize Settings
-
-Outputs width and height from the EasySize presets or a custom size without creating image or latent data.
+Outputs width and height from the generic EasySize dimensions or a custom size without creating image or latent data. Connect these outputs to the target model's native empty-latent node.
 
 Outputs:
 

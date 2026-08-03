@@ -1,4 +1,41 @@
 {
+  "ZFEasySizeImage": {
+    "display_name": "ZF 简易尺寸（图像）",
+    "description": "按通用横图、竖图、方图尺寸或自定义规则缩放图像与遮罩。预设按方向分组，组内按总像素从小到大排列。",
+    "inputs": {
+      "size_mode": { "name": "尺寸方式" },
+      "preset": { "name": "通用尺寸" },
+      "width": { "name": "宽度" },
+      "height": { "name": "高度" },
+      "target_length": { "name": "目标边长" },
+      "crop_method": { "name": "裁切方式" },
+      "resize_algorithm": { "name": "缩放算法" },
+      "image": { "name": "图像" },
+      "mask": { "name": "遮罩" }
+    },
+    "outputs": {
+      "0": { "name": "图像" },
+      "1": { "name": "遮罩" },
+      "2": { "name": "宽度" },
+      "3": { "name": "高度" },
+      "4": { "name": "尺寸摘要" }
+    }
+  },
+  "ZFEasySizeSettings": {
+    "display_name": "ZF 简易尺寸",
+    "description": "只输出通用宽高，不创建图像或 latent；适合连接不同模型各自的原生空 latent 节点。",
+    "inputs": {
+      "size_mode": { "name": "尺寸方式" },
+      "preset": { "name": "通用尺寸" },
+      "width": { "name": "宽度" },
+      "height": { "name": "高度" }
+    },
+    "outputs": {
+      "0": { "name": "宽度" },
+      "1": { "name": "高度" },
+      "2": { "name": "尺寸摘要" }
+    }
+  },
   "ZFResolutionSelector": {
     "display_name": "ZF 分辨率选择器",
     "description": "按比例、参考图、目标边长、目标百万像素和对齐规则输出宽高。只计算尺寸，不缩放图像，不创建 latent。",
